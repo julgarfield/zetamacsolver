@@ -5,6 +5,7 @@ from mss import MSS
 from pathlib import Path
 from collections import namedtuple
 import pyautogui
+pyautogui.PAUSE = 0
 from pynput import keyboard
 
 #screen size for pyautogui
