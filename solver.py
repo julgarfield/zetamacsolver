@@ -5,9 +5,13 @@ from mss import MSS
 from pathlib import Path
 from collections import namedtuple
 import pyautogui
+from pynput import keyboard
 
 #screen size for pyautogui
 screenWidth, screenHeight = pyautogui.size()
+
+#change this if its not picking up numbers:
+sensitivity = 0.9
 
 #numbers and symbols folder paths
 nums_folder = Path("numbers")
@@ -23,25 +27,35 @@ def pracprobs(img_path):
     pp_array_gray = cv.imread(img_path, cv.IMREAD_GRAYSCALE)
     return pp_array_gray
 
+def on_press(key):
+    global running
+    if key == keyboard.Key.esc:
+        print("Stopping automation...")
+        running = False
+        return False
+
 def findStartButton():
     startbuttonimg = Path("nonsolvingimgs/startbutton.jpg")
     startbuttonimg = cv.imread(startbuttonimg, cv.IMREAD_GRAYSCALE)
     starttemp_h, starttemp_w = startbuttonimg.shape[:2]
-    with MSS() as sct:
-        screenshot = sct.grab(sct.monitors[0])
-    start_array = np.array(screenshot)
-    # cv.imwrite("output.jpg", start_array)
-    start_array_gray = cv.cvtColor(start_array, cv.COLOR_BGR2GRAY)
-    start_res = cv.matchTemplate(start_array_gray, startbuttonimg, cv.TM_CCOEFF_NORMED)
-    min_val, max_val, min_loc, (x,y) = cv.minMaxLoc(start_res)
-    x += (starttemp_w/2)
-    y += (starttemp_h/2)
-    print(max_val)
-    print(x, y)
-    if max_val > 0.7:
-        pyautogui.moveTo(x, y)
-        pyautogui.click()
-        return
+    startButtonFound = False
+    while (not startButtonFound) and running:
+        with MSS() as sct:
+            screenshot = sct.grab(sct.monitors[0])
+        start_array = np.array(screenshot)
+        # cv.imwrite("output.jpg", start_array)
+        start_array_gray = cv.cvtColor(start_array, cv.COLOR_BGR2GRAY)
+        start_res = cv.matchTemplate(start_array_gray, startbuttonimg, cv.TM_CCOEFF_NORMED)
+        min_val, max_val, min_loc, (x,y) = cv.minMaxLoc(start_res)
+        x += (starttemp_w/2)
+        y += (starttemp_h/2)
+        print(max_val)
+        print(x, y)
+        if max_val > 0.7:
+            pyautogui.moveTo(x, y)
+            pyautogui.click()
+            startButtonFound = True
+            return
 
 def screenie(top = 363, left = 567, width = 150, height = 70):
     #grab the screenshot
@@ -51,8 +65,8 @@ def screenie(top = 363, left = 567, width = 150, height = 70):
 
     #convert ss to numpy array
     ss_array = np.array(screenshot)
-
-    #grayscale and then binary (b/w)
+    # cv.imwrite("outpit.jpg", ss_array)
+    #grayscale
     ss_array_gray = cv.cvtColor(ss_array, cv.COLOR_BGR2GRAY)
     
     return ss_array_gray
@@ -99,23 +113,24 @@ def nms(template_h, template_w, label, array, thresh):
 def graytempmatch(grayarray): #template matching to find numbers and symbols in equation
     #numbers:
     post_iou_num_instances = []
-    for img in nums_folder.glob("*.png"):
+    for img in nums_folder.glob("*.jpg"):
         template = cv.imread(img, cv.IMREAD_GRAYSCALE)
         numtemp_h, numtemp_w = template.shape[:2]
         current_num = img.name[3]
         num_res = cv.matchTemplate(grayarray, template, cv.TM_CCOEFF_NORMED)
-        post_iou_num_instances.extend(nms(numtemp_h, numtemp_w, current_num, num_res, 0.96))
+        print(np.max(num_res))
+        post_iou_num_instances.extend(nms(numtemp_h, numtemp_w, current_num, num_res, sensitivity))
 
     #symbols:
-    name_to_sym = {"symplus.png" : "+", "symsub.png" : "-", "symmult.png" : "*", "symdiv.png" : "/"}
+    name_to_sym = {"symplus.jpg" : "+", "symsub.jpg" : "-", "symmult.jpg" : "*", "symdiv.jpg" : "/"}
 
     post_iou_sym_instances = []
-    for img in syms_folder.glob("*.png"):
+    for img in syms_folder.glob("*.jpg"):
         template = cv.imread(img, cv.IMREAD_GRAYSCALE)
         symtemp_h, symtemp_w = template.shape[:2]
         current_sym = name_to_sym[img.name]
         sym_res = cv.matchTemplate(grayarray, template, cv.TM_CCOEFF_NORMED)
-        post_iou_sym_instances.extend(nms(symtemp_h, symtemp_w, current_sym, sym_res, 0.96))
+        post_iou_sym_instances.extend(nms(symtemp_h, symtemp_w, current_sym, sym_res, sensitivity))
 
     return post_iou_num_instances, post_iou_sym_instances
 
@@ -135,7 +150,26 @@ def puttingitalltogether(num_instances, sym_instances):
 # problem = pracprobs(sample_problem)
 # number_instances, symbol_instances = graytempmatch(problem)
 # fullexpression = puttingitalltogether(number_instances, symbol_instances)
-# answer = eval(fullexpression) #compute answer
+# answer = str(eval(fullexpression)) #compute answer
 # print(answer)
-time.sleep(3.5)
-# findStartButton()
+running = True
+listener = keyboard.Listener(on_press=on_press)
+listener.start()
+findStartButton()
+while running:
+    problem = screenie()
+    time.sleep(0.1)
+    number_instances, symbol_instances = graytempmatch(problem)
+    time.sleep(0.1)
+    fullexpression = puttingitalltogether(number_instances, symbol_instances)
+    print(fullexpression)
+    time.sleep(0.1)
+    try:
+        answer = str(eval(fullexpression)) #compute answer
+    except SyntaxError:
+        print(fullexpression)
+        print("Invalid expression")
+        continue
+    time.sleep(0.1)
+    print(answer)
+    pyautogui.write(answer)
