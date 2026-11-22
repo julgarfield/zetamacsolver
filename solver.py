@@ -57,7 +57,7 @@ def findStartButton():
             startButtonFound = True
             return
 
-def screenie(top = 363, left = 567, width = 150, height = 70):
+def screenie(top = 363, left = 530, width = 200, height = 70):
     #grab the screenshot
     with MSS() as sct:
         bounding_box = {'top': top, 'left': left, 'width': width, 'height': height}
@@ -158,18 +158,23 @@ listener.start()
 findStartButton()
 while running:
     problem = screenie()
-    time.sleep(0.1)
+    # time.sleep(0.1)
     number_instances, symbol_instances = graytempmatch(problem)
-    time.sleep(0.1)
+    # time.sleep(0.1)
     fullexpression = puttingitalltogether(number_instances, symbol_instances)
-    print(fullexpression)
-    time.sleep(0.1)
+    if "/" in fullexpression and "-" in fullexpression:
+        fullexpression = fullexpression.replace("-", "")
+    # print(fullexpression)
+    if fullexpression and fullexpression[-1] in ("+", "-", "*", "/", "="):
+        fullexpression = fullexpression[:-1]
+    # print(fullexpression)
+    # time.sleep(0.1)
     try:
-        answer = str(eval(fullexpression)) #compute answer
+        answer = str(int(eval(fullexpression))) #compute answer
     except SyntaxError:
         print(fullexpression)
         print("Invalid expression")
         continue
-    time.sleep(0.1)
-    print(answer)
+    # time.sleep(0.1)
+    # print(answer)
     pyautogui.write(answer)
