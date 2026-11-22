@@ -8,9 +8,6 @@ import pyautogui
 pyautogui.PAUSE = 0
 from pynput import keyboard
 
-#screen size for pyautogui
-screenWidth, screenHeight = pyautogui.size()
-
 #change this if its not picking up numbers:
 sensitivity = 0.9
 
@@ -44,7 +41,6 @@ def findStartButton():
         with MSS() as sct:
             screenshot = sct.grab(sct.monitors[0])
         start_array = np.array(screenshot)
-        # cv.imwrite("output.jpg", start_array)
         start_array_gray = cv.cvtColor(start_array, cv.COLOR_BGR2GRAY)
         start_res = cv.matchTemplate(start_array_gray, startbuttonimg, cv.TM_CCOEFF_NORMED)
         min_val, max_val, min_loc, (x,y) = cv.minMaxLoc(start_res)
@@ -59,16 +55,11 @@ def findStartButton():
             return
 
 def screenie(top = 363, left = 530, width = 200, height = 70):
-    #grab the screenshot
     with MSS() as sct:
         bounding_box = {'top': top, 'left': left, 'width': width, 'height': height}
-        screenshot = sct.grab(bounding_box)
-
-    #convert ss to numpy array
-    ss_array = np.array(screenshot)
-    # cv.imwrite("outpit.jpg", ss_array)
-    #grayscale
-    ss_array_gray = cv.cvtColor(ss_array, cv.COLOR_BGR2GRAY)
+        screenshot = sct.grab(bounding_box) #grab the screenshot
+    ss_array = np.array(screenshot) #convert ss to numpy array
+    ss_array_gray = cv.cvtColor(ss_array, cv.COLOR_BGR2GRAY) #grayscale
     
     return ss_array_gray
 
@@ -88,8 +79,7 @@ def iou(instanceA, instanceB): #Intersection over Union
     intersection_over_union = intersection/union
     return intersection_over_union
 
-def nms(template_h, template_w, label, array, thresh):
-    #use noise max suppression (NMS) = remove the double counting of #s causing semantic error
+def nms(template_h, template_w, label, array, thresh): #use noise max suppression (NMS) = remove the double counting of #s causing semantic error
     locs = np.where(array >= thresh)
     instances = [] #make list of instances
     for x1, y1 in zip(*locs[::-1]):
@@ -112,8 +102,7 @@ def nms(template_h, template_w, label, array, thresh):
     return saved_instances #list of objects that have been through iou, so position is final
 
 def graytempmatch(grayarray): #template matching to find numbers and symbols in equation
-    #numbers:
-    post_iou_num_instances = []
+    post_iou_num_instances = [] #numbers:
     for img in nums_folder.glob("*.jpg"):
         template = cv.imread(img, cv.IMREAD_GRAYSCALE)
         numtemp_h, numtemp_w = template.shape[:2]
@@ -122,10 +111,9 @@ def graytempmatch(grayarray): #template matching to find numbers and symbols in 
         print(np.max(num_res))
         post_iou_num_instances.extend(nms(numtemp_h, numtemp_w, current_num, num_res, sensitivity))
 
-    #symbols:
-    name_to_sym = {"symplus.jpg" : "+", "symsub.jpg" : "-", "symmult.jpg" : "*", "symdiv.jpg" : "/"}
+    name_to_sym = {"symplus.jpg" : "+", "symsub.jpg" : "-", "symmult.jpg" : "*", "symdiv.jpg" : "/"} #symbols dictionary
 
-    post_iou_sym_instances = []
+    post_iou_sym_instances = [] #symbols:
     for img in syms_folder.glob("*.jpg"):
         template = cv.imread(img, cv.IMREAD_GRAYSCALE)
         symtemp_h, symtemp_w = template.shape[:2]
@@ -137,7 +125,6 @@ def graytempmatch(grayarray): #template matching to find numbers and symbols in 
 
 def puttingitalltogether(num_instances, sym_instances):
     expression_dict = {}
-
     all_instances = num_instances + sym_instances
     for inst in all_instances:
         expression_dict[inst.x1] = inst.numsym
@@ -148,34 +135,22 @@ def puttingitalltogether(num_instances, sym_instances):
     return expression_str
 
 #main loop
-# problem = pracprobs(sample_problem)
-# number_instances, symbol_instances = graytempmatch(problem)
-# fullexpression = puttingitalltogether(number_instances, symbol_instances)
-# answer = str(eval(fullexpression)) #compute answer
-# print(answer)
 running = True
 listener = keyboard.Listener(on_press=on_press)
 listener.start()
 findStartButton()
 while running:
     problem = screenie()
-    # time.sleep(0.1)
     number_instances, symbol_instances = graytempmatch(problem)
-    # time.sleep(0.1)
     fullexpression = puttingitalltogether(number_instances, symbol_instances)
     if "/" in fullexpression and "-" in fullexpression:
         fullexpression = fullexpression.replace("-", "")
-    # print(fullexpression)
     if fullexpression and fullexpression[-1] in ("+", "-", "*", "/", "="):
         fullexpression = fullexpression[:-1]
-    # print(fullexpression)
-    # time.sleep(0.1)
     try:
         answer = str(int(eval(fullexpression))) #compute answer
     except SyntaxError:
         print(fullexpression)
         print("Invalid expression")
         continue
-    # time.sleep(0.1)
-    # print(answer)
     pyautogui.write(answer)
