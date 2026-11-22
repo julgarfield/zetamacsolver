@@ -2,9 +2,12 @@ import time
 import numpy as np
 import cv2 as cv
 from mss import MSS
-# import mss.tools
 from pathlib import Path
 from collections import namedtuple
+import pyautogui
+
+#screen size for pyautogui
+screenWidth, screenHeight = pyautogui.size()
 
 #numbers and symbols folder paths
 nums_folder = Path("numbers")
@@ -19,6 +22,26 @@ instance = namedtuple('Instance', ["numsym", "score", "x1", "y1", "x2", "y2"])
 def pracprobs(img_path):
     pp_array_gray = cv.imread(img_path, cv.IMREAD_GRAYSCALE)
     return pp_array_gray
+
+def findStartButton():
+    startbuttonimg = Path("nonsolvingimgs/startbutton.jpg")
+    startbuttonimg = cv.imread(startbuttonimg, cv.IMREAD_GRAYSCALE)
+    starttemp_h, starttemp_w = startbuttonimg.shape[:2]
+    with MSS() as sct:
+        screenshot = sct.grab(sct.monitors[0])
+    start_array = np.array(screenshot)
+    # cv.imwrite("output.jpg", start_array)
+    start_array_gray = cv.cvtColor(start_array, cv.COLOR_BGR2GRAY)
+    start_res = cv.matchTemplate(start_array_gray, startbuttonimg, cv.TM_CCOEFF_NORMED)
+    min_val, max_val, min_loc, (x,y) = cv.minMaxLoc(start_res)
+    x += (starttemp_w/2)
+    y += (starttemp_h/2)
+    print(max_val)
+    print(x, y)
+    if max_val > 0.7:
+        pyautogui.moveTo(x, y)
+        pyautogui.click()
+        return
 
 def screenie(top = 363, left = 567, width = 150, height = 70):
     #grab the screenshot
@@ -109,8 +132,10 @@ def puttingitalltogether(num_instances, sym_instances):
     return expression_str
 
 #main loop
-problem = pracprobs(sample_problem)
-number_instances, symbol_instances = graytempmatch(problem)
-fullexpression = puttingitalltogether(number_instances, symbol_instances)
-answer = eval(fullexpression) #compute answer
-print(answer)
+# problem = pracprobs(sample_problem)
+# number_instances, symbol_instances = graytempmatch(problem)
+# fullexpression = puttingitalltogether(number_instances, symbol_instances)
+# answer = eval(fullexpression) #compute answer
+# print(answer)
+time.sleep(3.5)
+# findStartButton()
