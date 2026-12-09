@@ -1,4 +1,4 @@
-"""Offline correctness tests for cv_solver.py and browser_solver.py."""
+"""Offline correctness tests for cv_solver.py, browser_solver.py, and visible_browser_solver.py."""
 
 from pathlib import Path
 import cv2 as cv
@@ -6,6 +6,7 @@ import numpy as np
 
 from browser_solver import solve_expr_py
 from cv_solver import GlyphRecognizer
+from visible_browser_solver import parse_score_text, strip_app_logging
 
 
 def test_browser_parser() -> None:
@@ -57,6 +58,59 @@ def test_cv_recognizer_on_samples() -> None:
     print(f"test_cv_recognizer_on_samples: {len(expected_map)}/{len(expected_map)} passed")
 
 
+def test_visible_solver_helpers() -> None:
+    sample_js = """
+    function problemGeng() {
+        genned = problemGen();
+        thisProblemLog = {
+            problem: genned.plainProblem,
+            answer: genned.answer,
+            entry: [],
+            timeMs: -1,
+        };
+        problem.text(genned.prettyProblem);
+        answer.val('');
+    }
+    answer.on('input', function (e) {
+        const value = e.currentTarget.value;
+        if (thisProblemLog.entry) {
+            thisProblemLog.entry.push(value);
+        }
+        if (value.trim() === String(genned.answer)) {
+            const now = Date.now();
+            thisProblemLog.timeMs = now - problemStartTime;
+            problemLog.push(thisProblemLog);
+            problemStartTime = now;
+            problemGeng();
+            correct.text('Score: ' + ++correct_ct);
+        }
+        return true;
+    });
+    if (d <= 0) {
+        problemLog.push(thisProblemLog);
+        $.post('/log', {
+            key: 'abc',
+            problemLog: JSON.stringify(problemLog),
+        }, function () {
+            banner.find('.start').hide();
+            return banner.find('.end').show();
+        }, 'html');
+    }
+    """
+    local_app = Path("scratch/zetamac_local/dist/app.js")
+    for label, src in [("inline", sample_js)] + ([("local_app.js", local_app.read_text())] if local_app.exists() else []):
+        patched = strip_app_logging(src)
+        assert "JSON.stringify(problemLog)" not in patched, label
+        assert "problemLog.push" not in patched, label
+        assert "thisProblemLog.entry" not in patched, label
+        assert "problem.text(genned.prettyProblem)" in patched, label
+        assert "correct.text('Score: ' + ++correct_ct)" in patched, label
+        assert "banner.find('.end').show()" in patched, label
+    assert parse_score_text("Score: 42123456") == 42123456
+    print("test_visible_solver_helpers: passed")
+
+
 if __name__ == "__main__":
     test_browser_parser()
     test_cv_recognizer_on_samples()
+    test_visible_solver_helpers()
