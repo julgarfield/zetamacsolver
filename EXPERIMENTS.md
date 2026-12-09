@@ -118,11 +118,72 @@
   - **Verified 120s Browser Score: 37,298,176** (**304,403.3 probs/s**, `elapsed=122.53s`, `heap=2,472 MB`).
   - Improvement vs original 1,485 baseline: **25,117x** (**+2,511,562%**).
 - **Analysis**: At ~304k–316k probs/s (~3.2 microseconds/problem), remaining time is dominated by Zetamac's own `app.js` jQuery `.text()`/`.val('')` DOM updates and `problemLog.push(...)` heap growth (~76 bytes/entry -> ~2.47 GB over 120s). Note: on the initial 120s run, waiting for `.end` visibility timed out because `app.js`'s `JSON.stringify(problemLog)` on ~37M entries exceeds/stalls V8 string limits; reading `.correct` upon `ansEl.disabled === true` captures the exact final score cleanly.
-- **Retained**: Yes — preserved as our verified **Browser-based champion (`37,298,176`)**.
+- **Retained**: Yes — preserved as our verified **Headless Browser champion (`37,298,176`)**.
 
 ---
 
-## Summary Comparison Table
+## Phase 2 — Visible Browser Automation
+
+All Phase 2 development, profiling, and stress tests were conducted against an isolated local mirror of Zetamac (`scratch/local_zetamac_server.py`) before running the final verified 120-second game against live `https://arithmetic.zetamac.com/`.
+
+### Experiment 9: Headed Chrome Baseline & Rendering/Yield Profiling
+- **Hypothesis**: Running `browser_solver.py` (`fast`, `batch=4096`) in headed Chrome incurs compositor/VSync paint stalls on every `MessageChannel` yield plus focused `<input>` overhead.
+- **Measured Performance (local mirror)**:
+  - 10s Headless baseline (`batch=4096`): **3,248,128** (**324,270.1 probs/s**, `heap=236 MB`).
+  - 10s Headed baseline (`batch=4096`): **1,695,744** (**169,084.6 probs/s**, `heap=141 MB`) — **~1.92x slower**.
+  - 5s CDP `Performance.getMetrics` batch sweep (headed):
+    - `batch=1024`: **162,663.1 probs/s** (`avg_js=4.79 ms`, `avg_gap=1.51 ms`, `script=3,812 ms / 5,008 ms`).
+    - `batch=4096`: **164,176.5 probs/s** (`avg_js=19.01 ms`, `avg_gap=5.96 ms`, `script=3,822 ms / 5,019 ms`).
+    - `batch=16384`: **211,138.2 probs/s** (`avg_js=75.52 ms`, `avg_gap=2.10 ms`, `script=4,911 ms / 5,051 ms`).
+    - `batch=65536`: **251,404.0 probs/s** (`avg_js=258.59 ms`, `avg_gap=2.17 ms`, `script=5,173 ms / 5,220 ms`).
+- **Analysis**: Two distinct bottlenecks caused the 2x gap:
+  1. At `batch=4096` (~12–19 ms), every yield hit a ~6 ms headed compositor frame (`avg_gap=5.96 ms`), burning ~24% of wall time in paint/VSync wait. Increasing `batch` to `65536` reduced compositor gap overhead to <0.5% while still painting ~5–6 times/s.
+  2. Even inside pure JS batches, headed Chrome took `3.95 us/prob` vs `2.90 us/prob` headless.
+
+---
+
+### Experiment 10: Eliminating `problemLog` Memory/Serialization Crash & Focused Input Overhead
+- **Hypothesis**: (1) Stripping `app.js`'s non-scoring `problemLog` / `thisProblemLog` heap accumulation and `JSON.stringify(problemLog)` serialization (while keeping `$.post('/log', ...)` and its `.end` callback intact, with `**/log` intercepted locally) eliminates ~2.5+ GB of V8 heap growth and prevents V8's `RangeError: Invalid string length` crash at end-of-game. (2) Blurring `<input class="answer">` and disabling `autocomplete`/`spellcheck` eliminates macOS Cocoa/Blink active text-selection/IME/spellcheck work on programmatic `.value` updates.
+- **Measured Performance (5s headed local runs, `batch=65536`)**:
+  - Baseline (`problemLog` active, focused): **255,565.7 probs/s** (`3.88 us/prob`, `heap=124 MB`).
+  - `noLog` (`problemLog` stripped, focused): **273,576.9 probs/s** (`3.64 us/prob`, `heap=13 MB`).
+  - `noLog` + `ansEl.blur()`: **348,293.8 probs/s** (`2.86 us/prob`, `heap=16 MB`) — **+27.3% speedup**, matching headless!
+  - `noLog` + `ansEl.blur()` + `autocomplete="off" spellcheck="false"`: **359,280.3 probs/s** (`heap=9 MB`).
+  - `triggerHandler('input')` vs `dispatchEvent(new Event('input'))`: **350,455.9/s** vs **325,490.6/s** (`triggerHandler` faster by ~7.7%).
+- **Retained**: Kept `strip_app_logging`, `ansEl.blur()`, `autocomplete="off"`, `spellcheck="false"`, and `$ans.triggerHandler('input')`.
+
+---
+
+### Experiment 11: Batch Size, Yield Primitive, Chrome Flags & End-of-Game Timer Accuracy
+- **Measured Performance (headed local mirror)**:
+  - `MessageChannel` vs `setTimeout(0)` (`100ms` slice): **336,227.8/s** (`gap=88.5 ms`) vs **321,213.7/s** (`gap=252.2 ms`).
+  - 10s batch sweep (`blur` + `no_spell`): `49152` -> **362,483.9/s**, `65536` -> **368,105.4/s**, `81920` -> **365,485.4/s**.
+  - `probEl.firstChild.data` vs `nodeValue`: **368,105.4/s** vs **364,532.2/s**.
+  - `--disable-gpu-vsync` (10s): **355,385.5/s** vs default **365,255.0/s** (no gain; default VSync kept).
+  - 30s local full-game `.end` test (with adaptive batch shrink to `512` in final 1.5s): **10,668,032** (**355,731.1 probs/s**, `wall=29.989s`, `heap=10 MB`, `end='Score: 10668032'`).
+- **Retained**: `MessageChannel` with `batch=65536`, shrinking to `512` after `118.5s` so `setInterval` fires accurately at `120.0s` without event-loop starvation.
+
+---
+
+### Experiment 12: Full 120-Second Verified Visible-Chrome Benchmark (`visible_browser_solver.py`)
+- **Implementation**: [visible_browser_solver.py](file:///Users/juliangarfield/Desktop/cs_stuff/zetamacsolver-antigravity/visible_browser_solver.py) launches real Google Chrome (`1100x820` at `(80, 60)`), connects via CDP, intercepts `**/log` and patches only `problemLog` logging in `/dist/app.js`, captures a screenshot ([visible_results.png](file:///Users/juliangarfield/Desktop/cs_stuff/zetamacsolver-antigravity/assets/visible_results.png)), and leaves the window open on the `.end` results screen.
+- **Benchmark Conditions**: Live `https://arithmetic.zetamac.com/`, default 120s settings, real visible Chrome on macOS.
+- **Measured Performance**:
+  - **Verified 120s Visible-Chrome Score: 42,399,744** (**353,507.0 probs/s**).
+  - Independent monotonic timing: `solver_elapsed = 119.94s`, `total_game = 120.313s`.
+  - Memory: `heap = 17 MB`, Chrome process-tree `peak_rss = 1,550.3 MB`.
+  - Results screen: `end_visible = True` (`'Score: 42399744'`), screenshot saved to `assets/visible_results.png`.
+  - Log upload check: `logs_intercepted = 1` (fulfilled locally with HTTP 200; 0 bytes uploaded to Zetamac).
+  - Improvement: **28,552x** vs 1,485 original baseline; **+13.7%** (+5,101,568) over the 37,298,176 headless browser record.
+- **Retained**: Yes — preserved as our verified **Visible-Browser champion (`42,399,744`)**.
+
+---
+
+## Records by Paradigm & Summary Comparison
+
+- **Computer Vision Record**: **7,579** (`63.2 probs/s`) — [cv_solver.py](file:///Users/juliangarfield/desktop/cs_stuff/zetamacsolver-antigravity/cv_solver.py)
+- **Headless Browser Record**: **37,298,176** (`304,403.3 probs/s`) — [browser_solver.py](file:///Users/juliangarfield/desktop/cs_stuff/zetamacsolver-antigravity/browser_solver.py) (`fast`)
+- **Visible Browser Record**: **42,399,744** (`353,507.0 probs/s`) — [visible_browser_solver.py](file:///Users/juliangarfield/Desktop/cs_stuff/zetamacsolver-antigravity/visible_browser_solver.py)
 
 | Paradigm | Implementation | Run Type | Score | Rate (probs/s) | Speedup vs 1,485 |
 |---|---|---|---:|---:|---:|
@@ -133,7 +194,8 @@
 | **CV + OS Input (Final)** | **[cv_solver.py](file:///Users/juliangarfield/desktop/cs_stuff/zetamacsolver-antigravity/cv_solver.py)** | **120s verified** | **7,579** | **63.2** | **5.10x (+410.4%)** |
 | Browser (External CDP Keys) | [browser_solver.py](file:///Users/juliangarfield/desktop/cs_stuff/zetamacsolver-antigravity/browser_solver.py) (`cdp_key`) | 15s live | 11,831 (~94.6k proj) | 788.6 | 63.7x |
 | Browser (In-Page Per-Digit) | [browser_solver.py](file:///Users/juliangarfield/desktop/cs_stuff/zetamacsolver-antigravity/browser_solver.py) (`per_digit`) | 30s live | 5,728,256 (~22.9M proj) | 190,927.2 | 15,429x |
-| **Browser (In-Page Fast)** | **[browser_solver.py](file:///Users/juliangarfield/desktop/cs_stuff/zetamacsolver-antigravity/browser_solver.py) (`fast`)** | **120s verified** | **37,298,176** | **304,403.3** | **25,117x (+2,511,562%)** |
+| **Browser Headless (Final)** | **[browser_solver.py](file:///Users/juliangarfield/desktop/cs_stuff/zetamacsolver-antigravity/browser_solver.py) (`fast`)** | **120s verified** | **37,298,176** | **304,403.3** | **25,117x** |
+| **Browser Visible (Final)** | **[visible_browser_solver.py](file:///Users/juliangarfield/Desktop/cs_stuff/zetamacsolver-antigravity/visible_browser_solver.py)** | **120s verified** | **42,399,744** | **353,507.0** | **28,552x** |
 
 
 
